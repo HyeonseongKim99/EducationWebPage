@@ -51,8 +51,11 @@ test('관리자만 입력 양식으로 보호 과정과 강의 파일을 생성�
   const {base, courses} = await startAdmin(t);
   const request = (route, options) => fetch(base + route, {redirect: 'manual', ...options});
   assert.equal((await request('/admin/new')).headers.get('location'), '/admin/login');
+  const loginPage = await request('/admin/login');
+  assert.equal(loginPage.headers.get('referrer-policy'), 'same-origin');
   const loginBody = new URLSearchParams({username: 'operator', password: 'admin-test-password'});
   assert.equal((await request('/admin/login', {method: 'POST', body: loginBody})).status, 403);
+  assert.equal((await request('/admin/login', {method: 'POST', headers: {Origin: 'null'}, body: loginBody})).status, 403);
   const login = await request('/admin/login', {method: 'POST', headers: {Origin: origin}, body: loginBody});
   assert.equal(login.status, 303);
   const cookie = login.headers.get('set-cookie').split(';')[0];
