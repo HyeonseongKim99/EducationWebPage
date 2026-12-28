@@ -21,6 +21,29 @@ if (!Number.isFinite(ttlHours) || ttlHours <= 0 || ttlHours > 168) {
 const courses = JSON.parse(await fs.readFile(path.join(generatedDir, 'runtime-courses.json'), 'utf8'));
 const courseMap = new Map(courses.map((course) => [course.slug, course]));
 
+async function activePolicy(course) {
+  if (!course || process.env.ADMIN_ENABLED !== 'true') return course;
+  try {
+    const file = path.join(coursesPath, course.slug, 'course.json');
+    if (!(await fs.lstat(file)).isFile()) return course;
+    const live = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (live.plainText !== true) return course;
+    // Apply any tighter access rules while the running site still has its previous build.
+    const starts = [course.availableFrom, live.availableFrom].filter((date) => Number.isFinite(Date.parse(date)));
+    const ends = [course.availableUntil, live.availableUntil].filter((date) => Number.isFinite(Date.parse(date)));
+    return {
+      ...course,
+      access: course.access === 'protected' || live.access === 'protected' ? 'protected' : 'public',
+      availableFrom: starts.sort((a, b) => Date.parse(b) - Date.parse(a))[0],
+      availableUntil: ends.sort((a, b) => Date.parse(a) - Date.parse(b))[0],
+    };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error instanceof SyntaxError) return course;
+    throw error;
+  }
+}
+
 async function loadSecret() {
   if (process.env.SESSION_SECRET?.length >= 32) return process.env.SESSION_SECRET;
   const secretFile = path.join(coursesPath, 'settings', 'session.secret');
@@ -163,7 +186,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const [, action, slug] = url.pathname.split('/');
-    const course = courseMap.get(slug);
+    const course = await activePolicy(courseMap.get(slug));
 
     if (action === 'health') {
       res.writeHead(204).end();

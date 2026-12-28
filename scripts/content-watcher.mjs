@@ -31,6 +31,7 @@ async function scan(target, label, rows, now) {
   const entries = await fs.readdir(target, {withFileTypes: true});
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
     const absolute = path.join(target, entry.name);
     const relative = `${label}/${path.relative(target, absolute).replaceAll('\\', '/')}`;
     const stat = await fs.lstat(absolute);

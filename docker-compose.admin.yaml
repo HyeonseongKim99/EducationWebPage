@@ -1,0 +1,25 @@
+services:
+  education-web:
+    environment:
+      ADMIN_ENABLED: "true"
+    depends_on:
+      - education-admin
+
+  education-admin:
+    image: ghcr.io/hyeonseongkim99/educationwebpage:latest
+    entrypoint: ["node", "/app/scripts/admin-server.mjs"]
+    restart: unless-stopped
+    user: "${ADMIN_UID:?Set ADMIN_UID}:${ADMIN_GID:?Set ADMIN_GID}"
+    volumes:
+      - "${COURSES_PATH}:/srv/courses:rw"
+      - "${ADMIN_HTPASSWD_PATH:?Set ADMIN_HTPASSWD_PATH}:/run/education-admin.htpasswd:ro"
+    environment:
+      SITE_URL: "${SITE_URL:?Set SITE_URL to the public HTTPS origin}"
+      ADMIN_AUTH_FILE: /run/education-admin.htpasswd
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

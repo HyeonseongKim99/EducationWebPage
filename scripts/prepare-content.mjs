@@ -33,6 +33,10 @@ function htmlEscape(value) {
     .replaceAll('"', '&quot;');
 }
 
+function markdownText(value) {
+  return value.replace(/[!-/:-@[-`{-~]/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
 function validateDateTime(value, label, slug) {
   if (value === undefined) return null;
   if (typeof value !== 'string' || !dateTimePattern.test(value) || Number.isNaN(Date.parse(value))) {
@@ -183,6 +187,7 @@ async function readCourse(courseDir, slug) {
     slug,
     title: config.title.trim(),
     description: config.description.trim(),
+    plainText: config.plainText === true,
     order: config.order,
     access: config.access,
     availableFrom,
@@ -265,20 +270,23 @@ async function writeDocs(courses) {
 
   const currentCourses = courses.filter((course) => course.status !== 'completed');
   const completedCourses = courses.filter((course) => course.status === 'completed');
-  const catalogEntries = (items, completed = false) => items.flatMap((course) => [
-    completed
-      ? `<h3><a href="/status/${course.slug}">${htmlEscape(course.title)}</a></h3>`
-      : course.access === 'protected'
-        ? `<h3><a href="/enter/${course.slug}">${htmlEscape(course.title)}</a></h3>`
-        : `<h3><a href="/courses/${course.slug}/">${htmlEscape(course.title)}</a></h3>`,
-    '',
-    completed
-      ? '✅ 완료된 교육 세션입니다.'
-      : course.access === 'protected' ? '🔒 비밀번호가 필요한 수업입니다.' : '🌐 공개 수업입니다.',
-    '',
-    course.description,
-    '',
-  ]);
+  const catalogEntries = (items, completed = false) => items.flatMap((course) => {
+    const title = course.plainText ? markdownText(course.title) : htmlEscape(course.title);
+    return [
+      completed
+        ? `<h3><a href="/status/${course.slug}">${title}</a></h3>`
+        : course.access === 'protected'
+          ? `<h3><a href="/enter/${course.slug}">${title}</a></h3>`
+          : `<h3><a href="/courses/${course.slug}/">${title}</a></h3>`,
+      '',
+      completed
+        ? '✅ 완료된 교육 세션입니다.'
+        : course.access === 'protected' ? '🔒 비밀번호가 필요한 수업입니다.' : '🌐 공개 수업입니다.',
+      '',
+      course.plainText ? markdownText(course.description) : course.description,
+      '',
+    ];
+  });
   const catalog = [
     '---',
     'id: course-catalog',
@@ -308,9 +316,9 @@ async function writeDocs(courses) {
       'hide_table_of_contents: true',
       '---',
       '',
-      `# ${course.title}`,
+      `# ${course.plainText ? markdownText(course.title) : course.title}`,
       '',
-      course.description,
+      course.plainText ? markdownText(course.description) : course.description,
       '',
       course.access === 'protected' ? `<a href="/logout/${course.slug}">로그아웃</a>` : '',
       '',
@@ -365,7 +373,7 @@ async function writeDocs(courses) {
 function courseLocations(course) {
   const slug = course.slug;
   const locationName = slug.replaceAll('-', '_');
-  const privateCache = course.access === 'protected'
+  const privateCache = course.access === 'protected' || process.env.ADMIN_ENABLED === 'true'
     ? '\n    add_header Cache-Control "private, no-store, max-age=0" always;'
     : '';
   const auth = `
@@ -426,6 +434,20 @@ server {
   }
 
   location ~ (^|/)\\. { deny all; }
+${process.env.ADMIN_ENABLED === 'true' ? `
+  location = /admin {
+    absolute_redirect off;
+    return 308 /admin/;
+  }
+  location ^~ /admin/ {
+    client_max_body_size 128m;
+    proxy_request_buffering off;
+    proxy_http_version 1.1;
+    proxy_send_timeout 180s;
+    proxy_read_timeout 180s;
+    proxy_pass http://education-admin:3001;
+  }
+` : ''}
 
   location ^~ /login/ {
     proxy_pass http://127.0.0.1:3000;
@@ -475,6 +497,7 @@ async function main() {
     courses.push(await readCourse(path.join(coursesPath, entry.name), entry.name));
   }
   courses.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, 'ko'));
+  if (process.argv.includes('--validate-only')) return;
   await fs.mkdir(generatedDir, {recursive: true});
   await writeDocs(courses);
   await fs.writeFile(

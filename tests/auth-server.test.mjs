@@ -17,7 +17,7 @@ async function freePort() {
   return port;
 }
 
-async function startServer(t) {
+async function startServer(t, {adminEnabled = false} = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'education-auth-'));
   const generated = path.join(root, 'generated');
   const courses = path.join(root, 'courses');
@@ -26,7 +26,12 @@ async function startServer(t) {
   await fs.writeFile(path.join(generated, 'runtime-courses.json'), JSON.stringify([
     {slug: 'secure-course', title: '보호 수업', access: 'protected', availableFrom: null, availableUntil: null},
     {slug: 'future-course', title: '예정 수업', access: 'public', availableFrom: '2999-01-01T00:00:00+09:00', availableUntil: null},
+    {slug: 'updated-course', title: '수정 수업', access: 'public', availableFrom: null, availableUntil: null},
   ]));
+  await fs.mkdir(path.join(courses, 'updated-course'));
+  await fs.writeFile(path.join(courses, 'updated-course', 'course.json'), JSON.stringify({
+    plainText: true, access: 'protected', availableUntil: '2000-01-01T00:00:00+09:00',
+  }));
   const hash = await bcrypt.hash('class-password', 4);
   await fs.writeFile(path.join(courses, 'secure-course', 'auth.htpasswd'), `student:${hash}\n`);
   const port = await freePort();
@@ -40,6 +45,7 @@ async function startServer(t) {
       SESSION_SECRET: 'test-secret-with-at-least-thirty-two-characters',
       SESSION_TTL_HOURS: '12',
       SESSION_COOKIE_SECURE: 'auto',
+      ADMIN_ENABLED: String(adminEnabled),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -109,4 +115,9 @@ test('배포 시작 전에는 공개 수업도 차단한다', async (t) => {
   const status = await fetch(`${base}/status/future-course`);
   assert.equal(status.status, 403);
   assert.match(await status.text(), /아직 배포 기간이 시작되지 않았습니다/);
+});
+
+test('관리자 저장 직후에도 이전 빌드의 공개 설정으로 자료를 열 수 없다', async (t) => {
+  const base = await startServer(t, {adminEnabled: true});
+  assert.equal((await fetch(`${base}/check/updated-course`)).status, 403);
 });
